@@ -3,7 +3,7 @@
 //  - fetch(): serves the portal (public/) and a password-protected JSON API under /api/
 
 import { applyError, applyPresence, closeInterval, newRecord, GAP_LIMIT_MS, POLL_MS, AWAY_OFFSET_MS } from "./accounting.js";
-import { DEFAULT_SCHEDULE, resolveState, validateSchedule, manualStartUntil, manualStopUntil } from "./schedule.js";
+import { DEFAULT_SCHEDULE, isWithinSchedule, resolveState, validateSchedule, manualStartUntil, manualStopUntil } from "./schedule.js";
 import { connectionStatus, fetchPresences, getAppToken, isConfigured, searchUsers } from "./graph.js";
 import {
     ensureSchema, getMeta, metaStatements, loadPeopleAndRecords, loadTails, saveStatements, pruneStatements,
@@ -24,10 +24,10 @@ function scheduleFrom(meta) {
     try { return meta.schedule ? validateSchedule(meta.schedule) : DEFAULT_SCHEDULE; } catch { return DEFAULT_SCHEDULE; }
 }
 
-async function closeOpen(env, recs, nowMs) {
+async function closeOpen(env, recs, nowMs, offlineCounts) {
     if (recs.length === 0) return [];
     await loadTails(env, recs, nowMs);
-    for (const rec of recs) closeInterval(rec, nowMs, false);
+    for (const rec of recs) closeInterval(rec, nowMs, false, offlineCounts);
     return saveStatements(env, recs, []);
 }
 
@@ -57,6 +57,8 @@ async function cycle(env, nowMs) {
     const { people, records } = await loadPeopleAndRecords(env);
     const metaUpdates = {};
     const stmts = [];
+    // Being Offline during tracking hours counts as unavailable; outside them (e.g. "Start now" in the evening) it doesn't count.
+    const offlineCounts = (ms) => isWithinSchedule(ms, schedule);
 
     if (meta.override && meta.override.until && meta.override.until <= nowMs) metaUpdates.override = null;
     if (!meta.last_prune_at || nowMs - meta.last_prune_at > PRUNE_EVERY_MS) {
@@ -67,7 +69,7 @@ async function cycle(env, nowMs) {
     const trackedIds = new Set(people.map((p) => p.id));
     // Anyone still "open" who won't be checked this time gets closed off now.
     const toClose = Array.from(records.values()).filter((r) => r.openSince && (!state.live || !trackedIds.has(r.userId)));
-    stmts.push(...await closeOpen(env, toClose, nowMs));
+    stmts.push(...await closeOpen(env, toClose, nowMs, offlineCounts));
 
     let checked = 0;
     if (!state.live) {
@@ -83,7 +85,7 @@ async function cycle(env, nowMs) {
             try { token = await getAppToken(env); } catch (error) { failure = error; }
 
             if (failure) {
-                people.forEach((p, i) => applyError(recs[i], p, `Sign-in problem: ${failure.message}`, nowMs));
+                people.forEach((p, i) => applyError(recs[i], p, `Sign-in problem: ${failure.message}`, nowMs, offlineCounts));
                 metaUpdates.last_error = { at: nowMs, message: failure.message };
             } else {
                 const results = await fetchPresences(env, token, people.map((p) => p.id));
@@ -93,9 +95,9 @@ async function cycle(env, nowMs) {
                     if (!result || result instanceof Error) {
                         const message = result ? result.message : "No result";
                         firstError ||= message;
-                        applyError(recs[i], p, message, nowMs);
+                        applyError(recs[i], p, message, nowMs, offlineCounts);
                     } else {
-                        const log = applyPresence(recs[i], p, result, nowMs);
+                        const log = applyPresence(recs[i], p, result, nowMs, offlineCounts);
                         if (log) logs.push(log);
                         checked += 1;
                     }

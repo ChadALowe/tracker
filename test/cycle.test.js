@@ -66,9 +66,10 @@ test("stored timeline matches reference accounting over 3 simulated days", async
             await runCycle(env, now);
             for (const id of IDS) {
                 const r = ref[id];
-                if (!live) { if (r.openSince) closeInterval(r, now, false); continue; }
-                if (failNext) applyError(r, { id }, "x", now);
-                else applyPresence(r, { id, displayName: id.slice(-1) }, { availability: current[id], activity: current[id] === "Away" ? "Away" : "" }, now);
+                const oc = (ms) => isWithinSchedule(ms, DEFAULT_SCHEDULE);
+                if (!live) { if (r.openSince) closeInterval(r, now, false, oc); continue; }
+                if (failNext) applyError(r, { id }, "x", now, oc);
+                else applyPresence(r, { id, displayName: id.slice(-1) }, { availability: current[id], activity: current[id] === "Away" ? "Away" : "" }, now, oc);
             }
             wasLive = live;
             if (minute % 7 === 3) { // the portal refreshing incrementally

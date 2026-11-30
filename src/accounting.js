@@ -44,11 +44,18 @@ export function appendSegment(rec, s, e, st, adj = false) {
     }
 }
 
+// Offline time is only counted (as unavailable) inside tracking hours.
+// `offlineCounts(ms)` says whether that applies at instant `ms`.
+function counts(st, atMs, offlineCounts) {
+    if (isCountedStatus(st)) return true;
+    return isOfflineStatus(st) && Boolean(st) && typeof offlineCounts === "function" && offlineCounts(atMs);
+}
+
 // Credit the time since the last check to the status seen at that check.
-export function closeInterval(rec, untilMs, keepOpen) {
+export function closeInterval(rec, untilMs, keepOpen, offlineCounts = null) {
     if (rec.openSince) {
         const elapsed = untilMs - rec.openSince;
-        if (elapsed > 0 && elapsed <= GAP_LIMIT_MS && isCountedStatus(rec.availability)) {
+        if (elapsed > 0 && elapsed <= GAP_LIMIT_MS && counts(rec.availability, rec.openSince, offlineCounts)) {
             appendSegment(rec, rec.openSince, untilMs, rec.availability);
         }
     }
@@ -90,8 +97,8 @@ export function applyAwayAdjustment(rec, atMs) {
 }
 
 // Returns a log entry when the status changed, otherwise null.
-export function applyPresence(rec, user, presence, nowMs) {
-    closeInterval(rec, nowMs, true);
+export function applyPresence(rec, user, presence, nowMs, offlineCounts = null) {
+    closeInterval(rec, nowMs, true, offlineCounts);
 
     const prevAv = rec.availability;
     const newAv = presence.availability || "PresenceUnknown";
@@ -114,8 +121,8 @@ export function applyPresence(rec, user, presence, nowMs) {
     return log;
 }
 
-export function applyError(rec, user, message, nowMs) {
-    closeInterval(rec, nowMs, false);
+export function applyError(rec, user, message, nowMs, offlineCounts = null) {
+    closeInterval(rec, nowMs, false, offlineCounts);
     rec.userLabel = userLabel(user);
     rec.availability = "Error";
     rec.activity = message;

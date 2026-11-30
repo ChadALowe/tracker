@@ -46,3 +46,24 @@ test("Busy counts as available and gets the Away adjustment; Busy (idle) does no
     assert.equal(sum((s) => s.st === "Busy" && !s.adj), 10); // 15 min busy minus 5-minute Away adjustment
     assert.equal(sum((s) => s.adj), 5);
 });
+
+test("offline during tracking hours counts as unavailable; outside them it doesn't", async () => {
+    const { isWithinSchedule, DEFAULT_SCHEDULE } = await import("../src/schedule.js");
+    const oc = (ms) => isWithinSchedule(ms, DEFAULT_SCHEDULE);
+    const rec = newRecord(user);
+    const t0 = Date.parse("2026-11-30T08:30:00Z"); // Monday, tracking starts 08:30 UK time
+    for (let m = 0; m <= 30; m += 1) {
+        applyPresence(rec, user, { availability: m < 11 ? "Offline" : "Available" }, t0 + m * M, oc);
+    }
+    closeInterval(rec, t0 + 30 * M, false, oc);
+    const sum = (f) => rec.segments.filter(f).reduce((n, s) => n + s.e - s.s, 0) / M;
+    assert.equal(sum(() => true), 30);
+    assert.equal(sum((s) => s.st === "Offline"), 11);
+    assert.equal(sum((s) => s.st === "Available"), 19);
+
+    // Saturday is off-schedule: offline time from a manual "Start now" isn't counted.
+    const sat = newRecord(user);
+    const s0 = Date.parse("2026-11-28T10:00:00Z");
+    for (let m = 0; m <= 10; m += 1) applyPresence(sat, user, { availability: "Offline" }, s0 + m * M, oc);
+    assert.equal(sat.segments.length, 0);
+});

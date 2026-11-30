@@ -973,6 +973,9 @@
             .detail-stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
             .detail-stat { padding: 10px; }
             .detail-stat .value { font-size: 0.9rem; }
+            .detail-stat { min-width: 0; }
+            .detail-stat .label { font-size: 0.6rem; letter-spacing: 0.03em; gap: 5px; }
+            .detail-stat .label i { flex: none; }
             .page-head h1 { font-size: 1.7rem; }
             .account-chip span:last-child, .brand-sub { display: none; }
             .tl-row { grid-template-columns: 1fr 44px; }
@@ -1080,7 +1083,7 @@
                 </article>
                 <article class="card stat-card">
                     <span class="icon" style="color: var(--ink-2);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-                    <div class="eyebrow">Team online</div>
+                    <div class="eyebrow">Team tracked</div>
                     <div class="stat-big" data-live="online" data-uid="__team">0s</div>
                     <div class="stat-sub" data-period-label>Today · all tracked people</div>
                 </article>
@@ -1094,7 +1097,7 @@
                     <span class="icon" style="color: var(--accent);"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg></span>
                     <div class="eyebrow">Available share</div>
                     <div class="stat-big" data-live="pct" data-uid="__team">—</div>
-                    <div class="stat-sub">of the team's online time</div>
+                    <div class="stat-sub">of the team's tracked time</div>
                 </article>
             </div>
 
@@ -1125,7 +1128,8 @@
                     <span class="st-away"><i></i>Away / BRB / idle</span>
                     <span class="st-busy"><i></i>Busy / DND</span>
                     <span><i class="adj"></i>Away adjustment</span>
-                    <span><i class="gap"></i>Not monitored / offline</span>
+                    <span class="st-offline"><i></i>Offline in tracking hours</span>
+                    <span><i class="gap"></i>Not tracked</span>
                 </div>
             </section>
 
@@ -1134,7 +1138,7 @@
                     <div class="card-head">
                         <div>
                             <h3>People</h3>
-                            <p>Ring = share of online time spent Available in the selected period.</p>
+                            <p>Ring = share of tracked time spent Available in the selected period.</p>
                         </div>
                     </div>
                     <div class="toolbar">
@@ -1143,7 +1147,7 @@
                         <select id="sortSelect" aria-label="Sort">
                             <option value="status">Sort: status</option>
                             <option value="share">Sort: available share</option>
-                            <option value="online">Sort: online time</option>
+                            <option value="online">Sort: tracked time</option>
                             <option value="name">Sort: name</option>
                         </select>
                     </div>
@@ -1181,7 +1185,7 @@
                 <div class="table-wrap">
                     <table>
                         <thead>
-                            <tr><th>Person</th><th>Now</th><th>Online</th><th>Available</th><th>Unavailable</th><th style="min-width: 170px;">Available share</th></tr>
+                            <tr><th>Person</th><th>Now</th><th>Tracked</th><th>Available</th><th>Unavailable</th><th style="min-width: 170px;">Available share</th></tr>
                         </thead>
                         <tbody id="totalsBody"></tbody>
                     </table>
@@ -1262,10 +1266,10 @@
                 <section class="card wide">
                     <div class="card-head"><h3>The formulas</h3></div>
                     <div class="formula">
-                        <div class="formula-item"><b>Online</b><code>monitored time while the status is anything except Offline or Unknown</code></div>
-                        <div class="formula-item"><b>Unavailable</b><code>online time where the status is not "Available", plus the Away adjustment</code></div>
-                        <div class="formula-item hl"><b>Available</b><code>Online − Unavailable</code></div>
-                        <div class="formula-item"><b>Available share</b><code>Available ÷ Online</code></div>
+                        <div class="formula-item"><b>Tracked</b><code>all time checked during tracking hours (and any "Start now" time where the person is signed in)</code></div>
+                        <div class="formula-item"><b>Unavailable</b><code>tracked time where the status isn't Available or Busy — including Offline — plus the Away adjustment</code></div>
+                        <div class="formula-item hl"><b>Available</b><code>Tracked − Unavailable</code></div>
+                        <div class="formula-item"><b>Available share</b><code>Available ÷ Tracked</code></div>
                     </div>
                 </section>
 
@@ -1275,7 +1279,7 @@
                         <li><span><strong>Time only counts during tracking hours.</strong> Your Cloudflare Worker checks everyone's Teams status every <b id="ruleInterval">minute</b>, in a single request, during the hours set in Settings (UK time). No browser needs to be open. Outside those hours, or when tracking is stopped for the day, nothing is counted.</span></li>
                         <li><span><strong>Each gap between checks takes the earlier status.</strong> If a check at 10:00 says Available and the next at 10:01 says Away, that minute counts as Available. Totals can be out by up to one check interval per status change.</span></li>
                         <li><span><strong>Long gaps are skipped.</strong> If more than <b id="ruleGap">3 minutes</b> passes between checks (a missed run, Microsoft not answering), the gap isn't counted. The limit is 2× the check interval or 3 minutes, whichever is larger.</span></li>
-                        <li><span><strong>Offline isn't online.</strong> Time showing as Offline or Unknown is left out of every total.</span></li>
+                        <li><span><strong>Offline counts as unavailable during tracking hours.</strong> If someone is Offline or Unknown when they're expected to be working — for example, signing in at 08:41 when tracking starts at 08:30 — that time counts as unavailable. Outside tracking hours (a "Start now" in the evening, say) Offline time isn't counted at all. Leave days are never counted.</span></li>
                         <li><span><strong>"Available" and "Busy" count as available.</strong> Busy covers being in a call or meeting. Every other online status — Busy (idle), Do not disturb, Be right back, Away, Available (idle) — counts as unavailable.</span></li>
                         <li><span><strong>The Away adjustment.</strong> Teams only marks someone Away after about 5 minutes of inactivity. When a person goes from Available or Busy straight to Away (or an idle/inactive status), the last 5 minutes of that stretch are re-labelled as unavailable. It never reaches back past the start of the stretch the monitor saw. On timelines this shows as a striped block.</span></li>
                         <li><span><strong>Leave doesn't count.</strong> Days someone is marked on leave (Race page → On leave) are left out of every total, timeline and export for that person, even if Teams showed them online.</span></li>
@@ -1288,7 +1292,7 @@
                     <div class="card-head"><h3>How each Teams status counts</h3></div>
                     <div class="table-wrap" style="margin-top: 0;">
                         <table style="min-width: 0;">
-                            <thead><tr><th>Teams status</th><th>Online?</th><th>Counts as</th></tr></thead>
+                            <thead><tr><th>Teams status</th><th>Counted?</th><th>Counts as</th></tr></thead>
                             <tbody>
                                 <tr><td><span class="pill st-available"><i></i>Available</span></td><td>Yes</td><td>Available</td></tr>
                                 <tr><td><span class="pill st-away"><i></i>Available (idle)</span></td><td>Yes</td><td>Unavailable *</td></tr>
@@ -1297,7 +1301,7 @@
                                 <tr><td><span class="pill st-busy"><i></i>Do not disturb</span></td><td>Yes</td><td>Unavailable</td></tr>
                                 <tr><td><span class="pill st-away"><i></i>Be right back</span></td><td>Yes</td><td>Unavailable</td></tr>
                                 <tr><td><span class="pill st-away"><i></i>Away</span></td><td>Yes</td><td>Unavailable *</td></tr>
-                                <tr><td><span class="pill st-offline"><i></i>Offline / Unknown</span></td><td>No</td><td>Not counted</td></tr>
+                                <tr><td><span class="pill st-offline"><i></i>Offline / Unknown</span></td><td>In tracking hours</td><td>Unavailable</td></tr>
                                 <tr><td><span class="pill st-error"><i></i>Check failed</span></td><td>—</td><td>Not counted</td></tr>
                             </tbody>
                         </table>
@@ -1309,8 +1313,9 @@
                     <div class="card-head"><h3>Worked example</h3></div>
                     <div class="example">
                         <p>Tracking starts at 09:00 and Sam is <b>Available</b>. Sam steps away at 09:15; Teams marks Sam <b>Away</b> at about 09:20 and the next check sees it. Sam is <b>Available</b> again from 09:30. Tracking ends at 10:00.</p>
-                        <p><b>Online</b> 09:00–10:00 = <b>60 min</b> · <b>Unavailable</b> 09:20–09:30 (10 min) + 5-minute Away adjustment (09:15–09:20) = <b>15 min</b> · <b>Available</b> 60 − 15 = <b>45 min</b> (75%).</p>
-                        <div class="callout">If checks had failed from 09:40 to 09:50, those 10 minutes would simply be missing — Online 50 min, Available 35 min — and on the timeline they'd show as an empty striped gap. Unmonitored time is never counted as Available.</div>
+                        <p><b>Late sign-in:</b> if tracking starts at 08:30 and Sam stays Offline until 08:41, those 11 minutes count as unavailable — just as if Sam had been Away.</p>
+                        <p><b>Tracked</b> 09:00–10:00 = <b>60 min</b> · <b>Unavailable</b> 09:20–09:30 (10 min) + 5-minute Away adjustment (09:15–09:20) = <b>15 min</b> · <b>Available</b> 60 − 15 = <b>45 min</b> (75%).</p>
+                        <div class="callout">If checks had failed from 09:40 to 09:50, those 10 minutes would simply be missing — Tracked 50 min, Available 35 min — and on the timeline they'd show as an empty striped gap. Unmonitored time is never counted as Available.</div>
                     </div>
                 </section>
             </div>
@@ -1489,7 +1494,7 @@
             people: { title: "People", subtitle: "One person at a time: totals, their week and their day.", period: true },
             log: { title: "Activity", subtitle: "Every status change the tracker has picked up.", period: false },
             race: { title: "Race day", subtitle: "Today's availability as a horse race.", period: false },
-            rules: { title: "How it's calculated", subtitle: "Exactly how Online, Available and Unavailable are worked out.", period: false },
+            rules: { title: "How it's calculated", subtitle: "Exactly how Tracked, Available and Unavailable time are worked out.", period: false },
             settings: { title: "Settings", subtitle: "Tracking hours, tracked people, connection and your data.", period: false }
         };
 
@@ -1666,7 +1671,9 @@
         // The Worker saves time up to its last check; between checks the page
         // extends the current status up to "now" so the numbers keep ticking.
         function pendingSegment(rec, nowMs) {
-            if (!isLive() || !rec.openSince || !isCountedStatus(rec.availability)) return null;
+            if (!isLive() || !rec.openSince) return null;
+            const st = rec.availability;
+            if (!isCountedStatus(st) && !(st && isOfflineStatus(st) && inTrackingHours(rec.openSince))) return null;
             const elapsed = nowMs - rec.openSince;
             if (elapsed <= 0 || elapsed > gapLimitMs()) return null;
             return { s: rec.openSince, e: nowMs, st: rec.availability, live: true };
@@ -2058,7 +2065,7 @@
                     if (e <= s) continue;
                     const left = ((s - win.from) / span) * 100;
                     const width = ((e - s) / span) * 100;
-                    const label = seg.adj ? "Away adjustment" : prettyStatus(seg.st);
+                    const label = seg.adj ? "Away adjustment" : isOfflineStatus(seg.st) ? `${prettyStatus(seg.st)} in tracking hours (unavailable)` : prettyStatus(seg.st);
                     const tip = `${label}\n${hhmm(s)} – ${seg.live ? "now" : hhmm(e)} · ${fmt(e - s)}`;
                     html += `<div class="seg ${seg.adj ? "adj" : ""} ${seg.live ? "live" : ""} ${statusClass(seg.st)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%" data-tip="${escapeHtml(tip)}"></div>`;
                 }
@@ -2095,7 +2102,7 @@
                     <div class="tl-row">
                         <div class="tl-who" data-open-person="${escapeHtml(u.id)}">${avatar(u.id, userLabel(u), currentAv(u.id))}<strong>${escapeHtml(userLabel(u))}</strong></div>
                         ${trackHtml(u.id, win, nowMs, appState.dayOffset)}
-                        <div class="tl-share" data-tip="${escapeHtml(`${dayLabel(appState.dayOffset)}: ${fmt(t.available)} available of ${fmt(t.online)} online`)}">${pctText(t)}</div>
+                        <div class="tl-share" data-tip="${escapeHtml(`${dayLabel(appState.dayOffset)}: ${fmt(t.available)} available of ${fmt(t.online)} tracked`)}">${pctText(t)}</div>
                     </div>`;
             }).join("")}</div>`;
         }
@@ -2132,7 +2139,7 @@
                         <div class="pc-body">
                             ${ring(user.id, t)}
                             <div class="pc-stats">
-                                <div class="pc-stat"><span>Online</span>${liveValue("online", user.id, fmt(t.online))}</div>
+                                <div class="pc-stat"><span>Tracked</span>${liveValue("online", user.id, fmt(t.online))}</div>
                                 <div class="pc-stat st-available"><span><i></i>Available</span>${liveValue("available", user.id, fmt(t.available))}</div>
                                 <div class="pc-stat st-busy"><span><i></i>Unavailable</span>${liveValue("unavailable", user.id, fmt(t.unavailable))}</div>
                             </div>
@@ -2193,10 +2200,10 @@
             return `<div class="week">${days.map((d) => {
                 const h = (d.t.online / max) * 100;
                 const a = d.t.online ? (d.t.available / d.t.online) * 100 : 0;
-                const tip = `${dayLabel(d.off)}\nOnline ${fmt(d.t.online)}\nAvailable ${fmt(d.t.available)} · Unavailable ${fmt(d.t.unavailable)}`;
+                const tip = `${dayLabel(d.off)}\nTracked ${fmt(d.t.online)}\nAvailable ${fmt(d.t.available)} · Unavailable ${fmt(d.t.unavailable)}`;
                 return `
                     <div class="week-col${d.off === appState.dayOffset ? " active" : ""}" data-set-day="${d.off}" data-tip="${escapeHtml(tip)}">
-                        <div class="week-bar" style="height:${Math.max(2, h).toFixed(1)}%"><i style="height:${a.toFixed(1)}%; background: var(--available);"></i><i style="flex:1; background: var(--busy); opacity: .75;"></i></div>
+                        <div class="week-bar" style="height:${Math.max(2, h).toFixed(1)}%">${d.t.online ? `<i style="height:${a.toFixed(1)}%; background: var(--available);"></i><i style="flex:1; background: var(--busy); opacity: .75;"></i>` : ""}</div>
                         <div class="week-val">${d.t.online ? fmtShort(d.t.online) : "–"}</div>
                         <div class="week-day">${d.off === 0 ? "Today" : d.label}</div>
                     </div>`;
@@ -2227,7 +2234,7 @@
                         ${pill(av)} <span class="muted small" style="margin-left: 6px;">${rec && rec.checkedAt ? `${activity ? `${escapeHtml(activity)} · ` : ""}checked ${escapeHtml(timeAgo(rec.checkedAt))}` : "Not checked yet"}</span>
                     </div>
                     <div class="detail-stats" style="min-width: 0;">
-                        <div class="detail-stat"><div class="label">Online</div><div class="value">${liveValue("online", userId, fmt(t.online))}</div></div>
+                        <div class="detail-stat"><div class="label">Tracked</div><div class="value">${liveValue("online", userId, fmt(t.online))}</div></div>
                         <div class="detail-stat st-available"><div class="label"><i></i>Available</div><div class="value">${liveValue("available", userId, fmt(t.available))}</div></div>
                         <div class="detail-stat st-busy"><div class="label"><i></i>Unavailable</div><div class="value">${liveValue("unavailable", userId, fmt(t.unavailable))}</div></div>
                     </div>
@@ -2342,6 +2349,12 @@
                 start: zoneToUtc(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate(), sh, sm, sched.timezone),
                 end: zoneToUtc(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate(), eh, em, sched.timezone)
             };
+        }
+
+        // Inside the scheduled tracking hours? (Offline time only counts as unavailable then.)
+        function inTrackingHours(ms) {
+            const w = raceWindow(ms, 0);
+            return Boolean(w && ms >= w.start && ms < w.end);
         }
 
         // Today's race if there is one, otherwise the most recent one.
