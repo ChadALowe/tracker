@@ -2,8 +2,8 @@
 //  - scheduled(): runs every minute (cron "* * * * *"); checks Teams presence during tracking hours
 //  - fetch(): serves the portal (public/) and a password-protected JSON API under /api/
 
-import { applyError, applyPresence, closeInterval, newRecord, GAP_LIMIT_MS, POLL_MS, AWAY_OFFSET_MS } from "./accounting.js";
-import { DEFAULT_SCHEDULE, isWithinSchedule, resolveState, validateSchedule, manualStartUntil, manualStopUntil } from "./schedule.js";
+import { applyError, applyPresence, closeInterval, isOfflineStatus, newRecord, GAP_LIMIT_MS, POLL_MS, AWAY_OFFSET_MS } from "./accounting.js";
+import { DEFAULT_SCHEDULE, isWithinSchedule, todaysWindow, resolveState, validateSchedule, manualStartUntil, manualStopUntil } from "./schedule.js";
 import { connectionStatus, fetchPresences, getAppToken, isConfigured, searchUsers } from "./graph.js";
 import {
     ensureSchema, getMeta, metaStatements, loadPeopleAndRecords, loadTails, saveStatements, pruneStatements,
@@ -50,8 +50,91 @@ export async function runCycle(env, nowMs = Date.now()) {
     }
 }
 
+/* ---------------------------------------------------------
+   One-off: add 30 Nov 2026's Offline time from before Offline
+   started counting as unavailable. Rebuilds each person's Offline
+   stretches that day from the activity log and fills only the parts
+   with nothing recorded, so it can't double-count. Runs once (flag in
+   meta), then does nothing. Safe to delete after 30 Nov 2026.
+   --------------------------------------------------------- */
+const BACKFILL_KEY = "backfill_offline_2026_11_30";
+const BACKFILL_DAY = Date.parse("2026-11-30T12:00:00Z");
+
+export async function backfillOffline(env, nowMs, schedule, meta) {
+    if (meta[BACKFILL_KEY]) return null;
+    const w = todaysWindow(BACKFILL_DAY, schedule);
+    const until = w ? Math.min(w.end, nowMs) : 0;
+    const added = [];
+    if (w && until > w.start) {
+        const [logRes, segRes, recRes, peopleRes] = await env.DB.batch([
+            env.DB.prepare("SELECT ts, user_id, user_label, from_av, to_av FROM logs WHERE ts >= ? AND ts < ? ORDER BY ts, id").bind(w.start - 5 * 60000, until),
+            env.DB.prepare("SELECT user_id, s, e FROM segments WHERE e > ? AND s < ?").bind(w.start, until),
+            env.DB.prepare("SELECT user_id, availability, open_since FROM records"),
+            env.DB.prepare("SELECT id FROM people")
+        ]);
+        const tracked = new Set(peopleRes.results.map((p) => p.id));
+        const records = new Map(recRes.results.map((r) => [r.user_id, r]));
+        const covered = new Map();
+        for (const r of segRes.results) {
+            if (!covered.has(r.user_id)) covered.set(r.user_id, []);
+            covered.get(r.user_id).push([r.s, r.e]);
+        }
+        const byUser = new Map();
+        for (const l of logRes.results) {
+            if (!byUser.has(l.user_id)) byUser.set(l.user_id, []);
+            byUser.get(l.user_id).push(l);
+        }
+        for (const [userId, logs] of byUser) {
+            if (!tracked.has(userId)) continue;
+            const stretches = [];
+            let since = null;
+            logs.forEach((l, i) => {
+                const fromOff = isOfflineStatus(l.from_av), toOff = isOfflineStatus(l.to_av);
+                if (toOff && !fromOff) since = Math.max(l.ts, w.start);
+                else if (fromOff && !toOff) {
+                    const start = since !== null ? since : i === 0 ? w.start : null; // first change of the day from Offline: they started Offline
+                    if (start !== null && l.ts > start) stretches.push([start, Math.min(l.ts, until)]);
+                    since = null;
+                }
+            });
+            if (since !== null) { // still Offline now: stop where the live checks take over
+                const rec = records.get(userId);
+                const end = rec && isOfflineStatus(rec.availability) && rec.open_since ? Math.min(rec.open_since, until) : until;
+                if (end > since) stretches.push([since, end]);
+            }
+            const busy = (covered.get(userId) || []).sort((a, b) => a[0] - b[0]);
+            for (const [s0, e0] of stretches) {
+                let cursor = s0;
+                for (const [bs, be] of busy) {
+                    if (be <= cursor) continue;
+                    if (bs >= e0) break;
+                    if (bs > cursor) added.push({ userId, s: cursor, e: Math.min(bs, e0) });
+                    cursor = Math.max(cursor, be);
+                    if (cursor >= e0) break;
+                }
+                if (cursor < e0) added.push({ userId, s: cursor, e: e0 });
+            }
+        }
+    }
+    const pieces = added.filter((p) => p.e - p.s >= 1000);
+    const stmts = pieces.map((p) => env.DB.prepare("INSERT INTO segments (user_id, s, e, st, adj) VALUES (?, ?, ?, 'Offline', 0)").bind(p.userId, p.s, p.e));
+    const meta2 = await getMeta(env);
+    stmts.push(...metaStatements(env, {
+        [BACKFILL_KEY]: { at: nowMs, added: pieces.map((p) => ({ userId: p.userId, from: new Date(p.s).toISOString(), to: new Date(p.e).toISOString() })) },
+        data_version: (Number(meta2.data_version) || 0) + 1 // makes open portals reload everything
+    }));
+    await env.DB.batch(stmts);
+    console.log(`offline backfill for 2026-11-30: ${JSON.stringify(pieces)}`);
+    return pieces;
+}
+
 async function cycle(env, nowMs) {
-    const meta = await getMeta(env);
+    let meta = await getMeta(env);
+    const schedule0 = scheduleFrom(meta);
+    if (!meta[BACKFILL_KEY]) {
+        await backfillOffline(env, nowMs, schedule0, meta);
+        meta = await getMeta(env);
+    }
     const schedule = scheduleFrom(meta);
     const state = resolveState(nowMs, schedule, meta.override);
     const { people, records } = await loadPeopleAndRecords(env);
