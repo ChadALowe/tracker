@@ -24,10 +24,40 @@ function scheduleFrom(meta) {
     try { return meta.schedule ? validateSchedule(meta.schedule) : DEFAULT_SCHEDULE; } catch { return DEFAULT_SCHEDULE; }
 }
 
-async function closeOpen(env, recs, nowMs, offlineCounts) {
+// Per-person hours override the team's. Returns userId -> schedule for those who have their own.
+function personSchedulesFrom(meta) {
+    const out = new Map();
+    const raw = meta.person_schedules && typeof meta.person_schedules === "object" ? meta.person_schedules : {};
+    for (const [id, sched] of Object.entries(raw)) {
+        try { out.set(id, validateSchedule(sched)); } catch { /* ignore a bad entry */ }
+    }
+    return out;
+}
+
+// Combine everyone's state into one for the portal: live if anyone is within their hours.
+function teamState(nowMs, people, team, personal, override) {
+    if (people.length === 0) return resolveState(nowMs, team, override);
+    const states = people.map((p) => resolveState(nowMs, personal.get(p.id) || team, override));
+    const live = states.filter((st) => st.live);
+    if (live.length) {
+        return {
+            live: true, reason: live.some((st) => st.reason === "manual") ? "manual" : "schedule",
+            until: Math.max(...live.map((st) => st.until || 0)) || null, nextStart: null,
+            liveCount: live.length
+        };
+    }
+    const starts = states.map((st) => st.nextStart).filter(Boolean);
+    const paused = states[0].reason === "paused";
+    return {
+        live: false, reason: paused ? "paused" : "outside-hours", until: paused ? states[0].until : null,
+        nextStart: starts.length ? Math.min(...starts) : null, liveCount: 0
+    };
+}
+
+async function closeOpen(env, recs, nowMs, offlineFor) {
     if (recs.length === 0) return [];
     await loadTails(env, recs, nowMs);
-    for (const rec of recs) closeInterval(rec, nowMs, false, offlineCounts);
+    for (const rec of recs) closeInterval(rec, nowMs, false, offlineFor(rec.userId));
     return saveStatements(env, recs, []);
 }
 
@@ -136,12 +166,16 @@ async function cycle(env, nowMs) {
         meta = await getMeta(env);
     }
     const schedule = scheduleFrom(meta);
-    const state = resolveState(nowMs, schedule, meta.override);
+    const personal = personSchedulesFrom(meta);
+    const scheduleFor = (id) => personal.get(id) || schedule;
     const { people, records } = await loadPeopleAndRecords(env);
+    const state = teamState(nowMs, people, schedule, personal, meta.override);
+    // Who is within their own hours right now (or tracked by hand with Start now).
+    const liveFor = (id) => resolveState(nowMs, scheduleFor(id), meta.override).live;
     const metaUpdates = {};
     const stmts = [];
-    // Being Offline during tracking hours counts as unavailable; outside them (e.g. "Start now" in the evening) it doesn't count.
-    const offlineCounts = (ms) => isWithinSchedule(ms, schedule);
+    // Being Offline during someone's tracking hours counts as unavailable; outside them (e.g. "Start now" in the evening) it doesn't count.
+    const offlineFor = (id) => (ms) => isWithinSchedule(ms, scheduleFor(id));
 
     if (meta.override && meta.override.until && meta.override.until <= nowMs) metaUpdates.override = null;
     if (!meta.last_prune_at || nowMs - meta.last_prune_at > PRUNE_EVERY_MS) {
@@ -151,15 +185,17 @@ async function cycle(env, nowMs) {
 
     const trackedIds = new Set(people.map((p) => p.id));
     // Anyone still "open" who won't be checked this time gets closed off now.
-    const toClose = Array.from(records.values()).filter((r) => r.openSince && (!state.live || !trackedIds.has(r.userId)));
-    stmts.push(...await closeOpen(env, toClose, nowMs, offlineCounts));
+    const toClose = Array.from(records.values()).filter((r) => r.openSince && (!trackedIds.has(r.userId) || !liveFor(r.userId)));
+    stmts.push(...await closeOpen(env, toClose, nowMs, offlineFor));
 
     let checked = 0;
     if (!state.live) {
         if (meta.live_since) metaUpdates.live_since = null;
     } else {
         if (!meta.live_since) metaUpdates.live_since = nowMs;
-        if (people.length > 0) {
+        const due = people.filter((p) => liveFor(p.id));
+        if (due.length > 0) {
+            const people = due; // only those within their own hours get checked
             const recs = people.map((p) => records.get(p.id) || newRecord(p));
             await loadTails(env, recs, nowMs);
             const logs = [];
@@ -168,7 +204,7 @@ async function cycle(env, nowMs) {
             try { token = await getAppToken(env); } catch (error) { failure = error; }
 
             if (failure) {
-                people.forEach((p, i) => applyError(recs[i], p, `Sign-in problem: ${failure.message}`, nowMs, offlineCounts));
+                people.forEach((p, i) => applyError(recs[i], p, `Sign-in problem: ${failure.message}`, nowMs, offlineFor(p.id)));
                 metaUpdates.last_error = { at: nowMs, message: failure.message };
             } else {
                 const results = await fetchPresences(env, token, people.map((p) => p.id));
@@ -178,9 +214,9 @@ async function cycle(env, nowMs) {
                     if (!result || result instanceof Error) {
                         const message = result ? result.message : "No result";
                         firstError ||= message;
-                        applyError(recs[i], p, message, nowMs, offlineCounts);
+                        applyError(recs[i], p, message, nowMs, offlineFor(p.id));
                     } else {
-                        const log = applyPresence(recs[i], p, result, nowMs, offlineCounts);
+                        const log = applyPresence(recs[i], p, result, nowMs, offlineFor(p.id));
                         if (log) logs.push(log);
                         checked += 1;
                     }
@@ -284,7 +320,7 @@ async function apiState(env, url) {
     const version = Number(meta.data_version) || 0;
     const full = !since || clientVersion === null || Number(clientVersion) !== version;
     const schedule = scheduleFrom(meta);
-    const state = resolveState(nowMs, schedule, meta.override);
+    const personal = personSchedulesFrom(meta);
 
     const [peopleRes, recordRes, logRes] = await env.DB.batch([
         env.DB.prepare("SELECT * FROM people ORDER BY added_at"),
@@ -297,6 +333,13 @@ async function apiState(env, url) {
         userId: r.user_id, userLabel: r.user_label, availability: r.availability, activity: r.activity,
         checkedAt: r.checked_at, firstSeenAt: r.first_seen_at, openSince: r.open_since
     }));
+    const peopleList = peopleFromRows(peopleRes.results);
+    const state = teamState(nowMs, peopleList, schedule, personal, meta.override);
+    const peopleHours = {};
+    for (const p of peopleList) {
+        const st = resolveState(nowMs, personal.get(p.id) || schedule, meta.override);
+        peopleHours[p.id] = { live: st.live, until: st.until || null, nextStart: st.nextStart || null };
+    }
     const segments = await segmentsForPortal(env, records.map((r) => r.userId), full ? 0 : since);
 
     return json({
@@ -306,7 +349,9 @@ async function apiState(env, url) {
         connection: connectionStatus(env),
         leave: Array.isArray(meta.leave) ? meta.leave : [],
         rules: { pollMs: POLL_MS, gapLimitMs: GAP_LIMIT_MS, awayOffsetMs: AWAY_OFFSET_MS, keepMs: KEEP_MS },
-        people: peopleFromRows(peopleRes.results),
+        people: peopleList,
+        personSchedules: Object.fromEntries(personal),
+        peopleHours,
         records, segments,
         logs: logRes.results.map(logFromRow)
     });
@@ -380,6 +425,22 @@ async function handleApi(request, env, url, ctx) {
         await env.DB.batch(metaStatements(env, { schedule }));
         ctx.waitUntil(runCycle(env).catch((e) => console.error(e)));
         return json({ ok: true, schedule });
+    }
+
+    if (path.startsWith("/api/people/") && path.endsWith("/schedule") && method === "PUT") {
+        const id = decodeURIComponent(path.slice("/api/people/".length, -"/schedule".length));
+        if (!id) throw new HttpError(400, "Missing person.");
+        const body = await readJson(request);
+        const meta = await getMeta(env);
+        const all = meta.person_schedules && typeof meta.person_schedules === "object" ? { ...meta.person_schedules } : {};
+        if (body.schedule === null) {
+            delete all[id]; // back to the team's hours
+        } else {
+            try { all[id] = validateSchedule(body.schedule); } catch (error) { throw new HttpError(400, error.message); }
+        }
+        await env.DB.batch(metaStatements(env, { person_schedules: all }));
+        ctx.waitUntil(runCycle(env).catch((e) => console.error(e)));
+        return json({ ok: true, schedule: all[id] || null });
     }
 
     if (path === "/api/control" && method === "POST") {

@@ -936,6 +936,19 @@
         .schedule-row input[type="checkbox"] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
         .schedule-row input[type="time"] { padding: 8px 10px; }
         .schedule-row.off input[type="time"] { opacity: 0.4; }
+        .hours-for { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; margin-bottom: 14px; }
+        .hours-for > label { display: grid; gap: 4px; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+        .hours-for select { min-width: 240px; }
+        .hours-for .use-team { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--ink); font-weight: 600; padding-bottom: 10px; cursor: pointer; }
+        .hours-for .use-team input { width: 18px; height: 18px; accent-color: var(--accent); }
+        .schedule-rows.locked { opacity: 0.5; pointer-events: none; }
+        .own-hours { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+        .own-hours:empty { display: none; }
+        .own-hours button { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 99px; border: 1px solid var(--line);
+            background: var(--surface-2); font-size: 0.82rem; cursor: pointer; }
+        .own-hours button .avatar { --size: 24px; }
+        .own-hours button small { color: var(--muted); }
+        .chip .own-tag { font-size: 0.7rem; color: var(--muted); margin-left: 2px; }
         .conn-list { display: grid; gap: 8px; margin-bottom: 16px; }
         .conn-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); font-size: 0.88rem; }
         .conn-item b { font-weight: 700; }
@@ -985,6 +998,8 @@
             .ring-wrap.lg { width: 92px; height: 92px; }
             .live-btn .mono { display: none; }
             .schedule-row { grid-template-columns: 1fr 1fr; }
+            .hours-for select { min-width: 0; width: 100%; }
+            .hours-for > label:first-child { flex: 1 1 100%; }
             .pie-wrap { grid-template-columns: 1fr; justify-items: center; gap: 18px; }
             .pie { width: 210px; height: 210px; }
             .pie-legend { width: 100%; }
@@ -1276,7 +1291,7 @@
                 <section class="card">
                     <div class="card-head"><h3>The rules</h3></div>
                     <ol class="rule-list">
-                        <li><span><strong>Time only counts during tracking hours.</strong> Your Cloudflare Worker checks everyone's Teams status every <b id="ruleInterval">minute</b>, in a single request, during the hours set in Settings (UK time). No browser needs to be open. Outside those hours, or when tracking is stopped for the day, nothing is counted.</span></li>
+                        <li><span><strong>Time only counts during tracking hours.</strong> Your Cloudflare Worker checks everyone's Teams status every <b id="ruleInterval">minute</b>, in a single request, during the hours set in Settings (UK time): the team's default hours, or a person's own hours if they've been given different ones. No browser needs to be open. Outside those hours, or when tracking is stopped for the day, nothing is counted.</span></li>
                         <li><span><strong>Each gap between checks takes the earlier status.</strong> If a check at 10:00 says Available and the next at 10:01 says Away, that minute counts as Available. Totals can be out by up to one check interval per status change.</span></li>
                         <li><span><strong>Long gaps are skipped.</strong> If more than <b id="ruleGap">3 minutes</b> passes between checks (a missed run, Microsoft not answering), the gap isn't counted. The limit is 2× the check interval or 3 minutes, whichever is larger.</span></li>
                         <li><span><strong>Offline counts as unavailable during tracking hours.</strong> If someone is Offline or Unknown when they're expected to be working — for example, signing in at 08:41 when tracking starts at 08:30 — that time counts as unavailable. Outside tracking hours (a "Start now" in the evening, say) Offline time isn't counted at all. Leave days are never counted.</span></li>
@@ -1357,10 +1372,17 @@
                 <div class="card-head">
                     <div>
                         <h3>Tracking hours</h3>
-                        <p>The Worker checks everyone every minute between these times, in UK time. Outside them nothing is checked or counted.</p>
+                        <p>The Worker checks everyone every minute between these times, in UK time. Outside them nothing is checked or counted. Set the team's default, then give anyone different hours if they need them.</p>
                     </div>
                 </div>
                 <div id="liveStatus" class="schedule-status"></div>
+                <div class="hours-for">
+                    <label>Hours for
+                        <select id="hoursFor"></select>
+                    </label>
+                    <label id="useTeamWrap" class="use-team hidden"><input type="checkbox" id="useTeamHours" /> Use the team's hours</label>
+                </div>
+                <div id="ownHoursList" class="own-hours"></div>
                 <div id="scheduleRows" class="schedule-rows"></div>
                 <div class="row" style="margin-top: 18px;">
                     <button id="saveScheduleBtn" type="button" class="btn btn-solid">Save hours</button>
@@ -1447,6 +1469,7 @@
             lastLogId: 0,
             syncing: false,
             scheduleDirty: false,
+            hoursFor: "__team",       // whose hours the Tracking hours card is editing
             logs: [],
             directoryUsers: [],
             selectedUsers: new Map(),
@@ -1482,6 +1505,7 @@
             raceEnd: $("raceEnd"), raceWinner: $("raceWinner"), raceFieldTitle: $("raceFieldTitle"), raceLeaveList: $("raceLeaveList"), leaveForm: $("leaveForm"),
             leavePerson: $("leavePerson"), leaveFrom: $("leaveFrom"), leaveTo: $("leaveTo"), leaveSub: $("leaveSub"), raceFieldSub: $("raceFieldSub"), raceNote: $("raceNote"), raceTrack: $("raceTrack"), raceBoard: $("raceBoard"), raceCall: $("raceCall"),
             connectionBox: $("connectionBox"), liveStatus: $("liveStatus"), scheduleRows: $("scheduleRows"), saveScheduleBtn: $("saveScheduleBtn"),
+            hoursFor: $("hoursFor"), useTeamWrap: $("useTeamWrap"), useTeamHours: $("useTeamHours"), ownHoursList: $("ownHoursList"),
             selectedCount: $("selectedCount"), userSearch: $("userSearch"), loadUsersBtn: $("loadUsersBtn"),
             clearSelectedUsersBtn: $("clearSelectedUsersBtn"), selectedUsers: $("selectedUsers"), userResults: $("userResults"),
             clearLogsBtn: $("clearLogsBtn"), importBox: $("importBox"),
@@ -1864,7 +1888,9 @@
         function statusText() {
             if (!appState.server) return "Loading…";
             const st = appState.server.status;
-            if (st.reason === "schedule") return `<b>Tracking now</b> — until ${escapeHtml(fmtNext(st.until))}, on schedule.`;
+            const n = getMonitoredUsers().length;
+            const some = st.live && st.liveCount && n && st.liveCount < n ? ` ${st.liveCount} of ${n} people are within their hours.` : "";
+            if (st.reason === "schedule") return `<b>Tracking now</b> — until ${escapeHtml(fmtNext(st.until))}, on schedule.${some}`;
             if (st.reason === "manual") return `<b>Tracking now</b> — started by hand, runs until ${escapeHtml(fmtNext(st.until))}.`;
             if (st.reason === "paused") return `<b>Stopped for today.</b> Back on schedule${st.nextStart ? ` ${escapeHtml(fmtNext(st.nextStart))}` : " tomorrow"}.`;
             return `<b>Outside tracking hours.</b>${st.nextStart ? ` Next check starts ${escapeHtml(fmtNext(st.nextStart))}.` : " No tracking hours are set."}`;
@@ -2296,7 +2322,7 @@
             const selected = Array.from(appState.selectedUsers.values());
             ui.selectedCount.textContent = selected.length;
             ui.selectedUsers.innerHTML = selected.length
-                ? selected.map((u) => `<span class="chip">${avatar(u.id, userLabel(u))}${escapeHtml(userLabel(u))}<button type="button" data-remove-id="${escapeHtml(u.id)}" aria-label="Stop tracking ${escapeHtml(userLabel(u))}">×</button></span>`).join("")
+                ? selected.map((u) => `<span class="chip">${avatar(u.id, userLabel(u))}${escapeHtml(userLabel(u))}${appState.server && (appState.server.personSchedules || {})[u.id] ? `<span class="own-tag" title="${escapeHtml(hoursSummary(appState.server.personSchedules[u.id]))}">🕘 own hours</span>` : ""}<button type="button" data-remove-id="${escapeHtml(u.id)}" aria-label="Stop tracking ${escapeHtml(userLabel(u))}">×</button></span>`).join("")
                 : `<span class="muted small">No one selected yet.</span>`;
         }
 
@@ -2649,10 +2675,45 @@
                 ${hasOverride ? `<button type="button" class="btn btn-sm" data-action="auto">Back to schedule</button>` : ""}`;
         }
 
+        // Short summary like "Mon–Thu 10:00–14:00 · Fri off".
+        function hoursSummary(sched) {
+            const groups = [];
+            for (const [key, label] of DAYS) {
+                const d = sched.days[key];
+                const text = d && d.on ? `${d.start}–${d.end}` : "off";
+                const last = groups[groups.length - 1];
+                if (last && last.text === text) last.to = label.slice(0, 3);
+                else groups.push({ from: label.slice(0, 3), to: null, text });
+            }
+            return groups.filter((g) => g.text !== "off").map((g) => `${g.from}${g.to ? `–${g.to}` : ""} ${g.text}`).join(" · ") || "No hours";
+        }
+
+        function renderHoursFor() {
+            const people = getMonitoredUsers();
+            const own = appState.server.personSchedules || {};
+            if (appState.hoursFor !== "__team" && !appState.selectedUsers.has(appState.hoursFor)) appState.hoursFor = "__team";
+            const key = people.map((u) => `${u.id}:${own[u.id] ? 1 : 0}`).join(",") + "|" + appState.hoursFor;
+            if (ui.hoursFor.dataset.key !== key) {
+                ui.hoursFor.innerHTML = `<option value="__team">Team default (everyone)</option>` + people.map((u) =>
+                    `<option value="${escapeHtml(u.id)}">${escapeHtml(userLabel(u))}${own[u.id] ? " · own hours" : ""}</option>`).join("");
+                ui.hoursFor.value = appState.hoursFor;
+                ui.hoursFor.dataset.key = key;
+            }
+            ui.ownHoursList.innerHTML = people.filter((u) => own[u.id]).map((u) =>
+                `<button type="button" data-hours-person="${escapeHtml(u.id)}">${avatar(u.id, userLabel(u))}<span><b>${escapeHtml(userLabel(u))}</b> <small>${escapeHtml(hoursSummary(own[u.id]))}</small></span></button>`).join("");
+        }
+
         function renderSchedule(force = false) {
             if (!appState.server) return;
+            renderHoursFor();
             if (appState.scheduleDirty && !force) return; // don't overwrite edits in progress
-            const days = appState.server.schedule.days;
+            const person = appState.hoursFor !== "__team" ? appState.hoursFor : null;
+            const own = person ? (appState.server.personSchedules || {})[person] : null;
+            ui.useTeamWrap.classList.toggle("hidden", !person);
+            ui.useTeamHours.checked = Boolean(person && !own);
+            ui.scheduleRows.classList.toggle("locked", Boolean(person && !own));
+            const days = (own || appState.server.schedule).days;
+            ui.saveScheduleBtn.textContent = person ? `Save ${userLabel(appState.selectedUsers.get(person)).split(" ")[0]}'s hours` : "Save team hours";
             ui.scheduleRows.innerHTML = DAYS.map(([key, label]) => {
                 const d = days[key];
                 return `
@@ -2798,7 +2859,8 @@
                 appState.records = new Map();
                 appState.logs = [];
             }
-            appState.server = { status: data.status, schedule: data.schedule, override: data.override, connection: data.connection, leave: data.leave || [] };
+            appState.server = { status: data.status, schedule: data.schedule, override: data.override, connection: data.connection, leave: data.leave || [],
+                personSchedules: data.personSchedules || {}, peopleHours: data.peopleHours || {} };
             appState.rules = data.rules || appState.rules;
             appState.selectedUsers = new Map(data.people.map((p) => [p.id, p]));
 
@@ -2920,11 +2982,18 @@
             setError("");
             ui.saveScheduleBtn.disabled = true;
             try {
-                await api("/api/schedule", { method: "PUT", body: readScheduleForm() });
+                const person = appState.hoursFor !== "__team" ? appState.hoursFor : null;
+                if (!person) {
+                    await api("/api/schedule", { method: "PUT", body: readScheduleForm() });
+                } else {
+                    const schedule = ui.useTeamHours.checked ? null : readScheduleForm();
+                    await api(`/api/people/${encodeURIComponent(person)}/schedule`, { method: "PUT", body: { schedule } });
+                }
                 appState.scheduleDirty = false;
                 await sync();
                 renderSchedule(true);
-                toast("Tracking hours saved");
+                const who = person ? appState.selectedUsers.get(person) : null;
+                toast(!person ? "Team hours saved" : ui.useTeamHours.checked ? `${userLabel(who).split(" ")[0]} now follows the team's hours` : `${userLabel(who).split(" ")[0]}'s hours saved`);
             } finally {
                 ui.saveScheduleBtn.disabled = false;
             }
@@ -3132,6 +3201,37 @@
         ui.monitorBtn.addEventListener("click", () => runAction(isLive() ? "stop" : "start"));
 
         ui.saveScheduleBtn.addEventListener("click", () => saveSchedule().catch((error) => { if (!(error instanceof AuthError)) setError(errorText(error)); }));
+        ui.hoursFor.addEventListener("change", () => {
+            appState.hoursFor = ui.hoursFor.value;
+            appState.scheduleDirty = false;
+            renderSchedule(true);
+        });
+        ui.ownHoursList.addEventListener("click", (event) => {
+            const btn = event.target.closest("[data-hours-person]");
+            if (!btn) return;
+            appState.hoursFor = btn.dataset.hoursPerson;
+            appState.scheduleDirty = false;
+            renderSchedule(true);
+        });
+        ui.useTeamHours.addEventListener("change", () => {
+            appState.scheduleDirty = true;
+            const useTeam = ui.useTeamHours.checked;
+            ui.scheduleRows.classList.toggle("locked", useTeam);
+            if (useTeam) {
+                // Show the team's hours (greyed) so it's clear what they'll follow.
+                const keep = appState.scheduleDirty;
+                const days = appState.server.schedule.days;
+                ui.scheduleRows.querySelectorAll("[data-day-row]").forEach((row) => {
+                    const d = days[row.dataset.dayRow];
+                    row.querySelector('[data-sched="on"]').checked = d.on;
+                    row.querySelector('[data-sched="start"]').value = d.start;
+                    row.querySelector('[data-sched="end"]').value = d.end;
+                    row.classList.toggle("off", !d.on);
+                });
+                appState.scheduleDirty = keep;
+            }
+        });
+
         ui.scheduleRows.addEventListener("input", (event) => {
             appState.scheduleDirty = true;
             const row = event.target.closest("[data-day-row]");
